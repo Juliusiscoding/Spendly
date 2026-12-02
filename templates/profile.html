@@ -35,6 +35,12 @@
 
             <div class="pf-main">
 
+                {% for message in get_flashed_messages(category_filter=["success"]) %}
+                <div class="pf-notice" role="status">
+                    <i data-lucide="check" aria-hidden="true"></i>{{ message }}
+                </div>
+                {% endfor %}
+
                 <div class="pf-stats">
                     <div class="pf-stat pf-stat--feature">
                         <span class="pf-stat-label"><i data-lucide="calendar" aria-hidden="true"></i>This month</span>
@@ -49,6 +55,25 @@
                         <span class="pf-stat-value">{{ expense_count }}</span>
                     </div>
                 </div>
+
+                {% if categories %}
+                <div class="pf-card pf-breakdown">
+                    <h2 class="pf-card-title"><i data-lucide="chart-pie" aria-hidden="true"></i>Spending by category</h2>
+                    <ul class="pf-bars">
+                        {% for c in categories %}
+                        <li class="pf-bar-row">
+                            <div class="pf-bar-meta">
+                                <span class="pf-bar-label">{{ c.category }}</span>
+                                <span class="pf-bar-value">{{ c.total | inr }} <span class="pf-bar-percent">{{ c.percent }}%</span></span>
+                            </div>
+                            <div class="pf-bar-track">
+                                <div class="pf-bar pf-bar--{{ tones.get(c.category, 'neutral') }}" style="width: {{ c.percent }}%"></div>
+                            </div>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
 
                 <div class="pf-card pf-recent">
                     <div class="pf-recent-header">
@@ -93,6 +118,55 @@
                         </a>
                     </div>
                     {% endif %}
+                </div>
+
+                <div class="pf-card pf-settings" id="account-settings">
+                    <h2 class="pf-card-title"><i data-lucide="settings" aria-hidden="true"></i>Account settings</h2>
+                    <div class="pf-settings-grid">
+
+                        <form method="POST" action="{{ url_for('update_profile') }}" class="pf-form">
+                            <h3 class="pf-form-title">Your details</h3>
+                            {% if details_error %}
+                            <div class="auth-error">{{ details_error }}</div>
+                            {% endif %}
+                            <div class="form-group">
+                                <label for="account-name">Full name</label>
+                                <input type="text" id="account-name" name="name" class="form-input"
+                                       value="{{ form_name }}" required autocomplete="name">
+                            </div>
+                            <div class="form-group">
+                                <label for="account-email">Email address</label>
+                                <input type="email" id="account-email" name="email" class="form-input"
+                                       value="{{ form_email }}" required autocomplete="email">
+                            </div>
+                            <button type="submit" class="btn-submit">Save details</button>
+                        </form>
+
+                        <form method="POST" action="{{ url_for('change_password') }}" class="pf-form">
+                            <h3 class="pf-form-title">Change password</h3>
+                            {% if password_error %}
+                            <div class="auth-error">{{ password_error }}</div>
+                            {% endif %}
+                            <div class="form-group">
+                                <label for="current-password">Current password</label>
+                                <input type="password" id="current-password" name="current_password"
+                                       class="form-input" required autocomplete="current-password">
+                            </div>
+                            <div class="form-group">
+                                <label for="new-password">New password</label>
+                                <input type="password" id="new-password" name="new_password"
+                                       class="form-input" placeholder="Min. 8 characters"
+                                       required autocomplete="new-password">
+                            </div>
+                            <div class="form-group">
+                                <label for="confirm-password">Confirm new password</label>
+                                <input type="password" id="confirm-password" name="confirm_password"
+                                       class="form-input" required autocomplete="new-password">
+                            </div>
+                            <button type="submit" class="btn-submit">Change password</button>
+                        </form>
+
+                    </div>
                 </div>
 
             </div>
