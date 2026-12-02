@@ -1,13 +1,23 @@
 import os
 import re
 import sqlite3
-from datetime import date, datetime
+from datetime import datetime
 from functools import wraps
 
-from flask import Flask, redirect, render_template, request, session, url_for
+from flask import Flask, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database.db import get_db, init_db, seed_db
+from database.queries import (
+    email_in_use,
+    get_category_breakdown,
+    get_password_hash,
+    get_recent_expenses,
+    get_summary_stats,
+    get_user_by_id,
+    update_password,
+    update_user_details,
+)
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-only-change-me")
@@ -57,6 +67,64 @@ def _initials(name):
     if not parts:
         return "?"
     return "".join(part[0] for part in parts[:2]).upper()
+
+
+# ------------------------------------------------------------------ #
+# Profile data                                                        #
+# ------------------------------------------------------------------ #
+
+# ==== BEGIN: transaction history (subagent 1) ====
+def _profile_transactions(user_id):
+    recent_expenses = [
+        {
+            "display_date": datetime.strptime(row["date"], "%Y-%m-%d").strftime("%d %b %Y"),
+            "category": row["category"],
+            "description": row["description"],
+            "amount": row["amount"],
+        }
+        for row in get_recent_expenses(user_id)
+    ]
+    return {"recent_expenses": recent_expenses}
+# ==== END: transaction history ====
+
+
+# ==== BEGIN: summary stats (subagent 2) ====
+def _profile_summary(user_id):
+    stats = get_summary_stats(user_id)
+    return {
+        "total_spent": stats["total_spent"],
+        "month_spent": stats["month_spent"],
+        "expense_count": stats["expense_count"],
+    }
+# ==== END: summary stats ====
+
+
+# ==== BEGIN: category breakdown (subagent 3) ====
+def _profile_categories(user_id):
+    return {"categories": get_category_breakdown(user_id)}
+# ==== END: category breakdown ====
+
+
+def _render_profile(user_id, status=200, **form_state):
+    """Render profile.html for user_id, or return None if the user no longer exists."""
+    user = get_user_by_id(user_id)
+    if user is None:
+        return None
+
+    context = {
+        "user": user,
+        "initials": _initials(user["name"]),
+        "member_since": datetime.strptime(user["created_at"][:10], "%Y-%m-%d").strftime("%B %Y"),
+        "form_name": user["name"],
+        "form_email": user["email"],
+        "details_error": None,
+        "password_error": None,
+    }
+    context.update(_profile_transactions(user_id))
+    context.update(_profile_summary(user_id))
+    context.update(_profile_categories(user_id))
+    context.update(form_state)
+    return render_template("profile.html", **context), status
 
 
 # ------------------------------------------------------------------ #
@@ -149,55 +217,78 @@ def logout():
 @app.route("/profile")
 @login_required
 def profile():
+    page = _render_profile(session["user_id"])
+    if page is None:
+        session.clear()
+        return redirect(url_for("login"))
+    return page
+
+
+def _signed_out_redirect():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/profile/details", methods=["POST"])
+@login_required
+def update_profile():
     user_id = session["user_id"]
-    conn = get_db()
+    if get_user_by_id(user_id) is None:
+        return _signed_out_redirect()
+
+    name = request.form.get("name", "").strip()
+    email = request.form.get("email", "").strip().lower()
+
+    def error(message):
+        return _render_profile(
+            user_id, 400, details_error=message, form_name=name, form_email=email
+        )
+
+    if not name or not email:
+        return error("Name and email are required.")
+    if not EMAIL_RE.match(email):
+        return error("Please enter a valid email address.")
+    if email_in_use(email, user_id):
+        return error(DUPLICATE_EMAIL_ERROR)
     try:
-        user = conn.execute(
-            "SELECT name, email, created_at FROM users WHERE id = ?", (user_id,)
-        ).fetchone()
-        if user is None:
-            session.clear()
-            return redirect(url_for("login"))
+        update_user_details(user_id, name, email)
+    except sqlite3.IntegrityError:
+        return error(DUPLICATE_EMAIL_ERROR)
 
-        totals = conn.execute(
-            "SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total "
-            "FROM expenses WHERE user_id = ?",
-            (user_id,),
-        ).fetchone()
-        month = conn.execute(
-            "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses "
-            "WHERE user_id = ? AND date LIKE ?",
-            (user_id, date.today().strftime("%Y-%m") + "-%"),
-        ).fetchone()
-        rows = conn.execute(
-            "SELECT date, category, description, amount FROM expenses "
-            "WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT 5",
-            (user_id,),
-        ).fetchall()
-    finally:
-        conn.close()
+    session["user_name"] = name
+    flash("Your details have been updated.", "success")
+    return redirect(url_for("profile"))
 
-    recent_expenses = [
-        {
-            "display_date": datetime.strptime(row["date"], "%Y-%m-%d").strftime("%d %b %Y"),
-            "category": row["category"],
-            "description": row["description"],
-            "amount": row["amount"],
-        }
-        for row in rows
-    ]
-    member_since = datetime.strptime(user["created_at"][:10], "%Y-%m-%d").strftime("%B %Y")
 
-    return render_template(
-        "profile.html",
-        user=user,
-        initials=_initials(user["name"]),
-        member_since=member_since,
-        total_spent=totals["total"],
-        month_spent=month["total"],
-        expense_count=totals["count"],
-        recent_expenses=recent_expenses,
-    )
+@app.route("/profile/password", methods=["POST"])
+@login_required
+def change_password():
+    user_id = session["user_id"]
+    current_hash = get_password_hash(user_id)
+    if current_hash is None:
+        return _signed_out_redirect()
+
+    current = request.form.get("current_password", "")
+    new = request.form.get("new_password", "")
+    confirm = request.form.get("confirm_password", "")
+
+    def error(message):
+        return _render_profile(user_id, 400, password_error=message)
+
+    if not current or not new or not confirm:
+        return error("All password fields are required.")
+    if len(new) < 8:
+        return error("New password must be at least 8 characters.")
+    if new != confirm:
+        return error("New passwords do not match.")
+    if not check_password_hash(current_hash, current):
+        return error("Current password is incorrect.")
+    if new == current:
+        return error("New password must be different from your current password.")
+
+    update_password(user_id, generate_password_hash(new))
+    flash("Your password has been changed.", "success")
+    return redirect(url_for("profile"))
 
 
 @app.route("/terms")
