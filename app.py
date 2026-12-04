@@ -1,7 +1,7 @@
 import os
 import re
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from functools import wraps
 
 from flask import Flask, flash, redirect, render_template, request, session, url_for
@@ -28,6 +28,12 @@ seed_db()
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 DUPLICATE_EMAIL_ERROR = "An account with that email already exists."
 INVALID_LOGIN_ERROR = "Invalid email or password."
+DATE_FORMAT_ERROR = "Please enter dates as YYYY-MM-DD."
+DATE_ORDER_ERROR = "Start date must be on or before end date."
+ISO_DATE = "%Y-%m-%d"
+ISO_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+DISPLAY_DATE = "%d %b %Y"
+MAX_ECHO_LEN = 10  # longest valid date; caps what a bad filter echoes back
 
 
 # ------------------------------------------------------------------ #
@@ -69,28 +75,92 @@ def _initials(name):
     return "".join(part[0] for part in parts[:2]).upper()
 
 
+def _parse_iso(value):
+    """Parse a strict YYYY-MM-DD string to an ISO string; empty gives None.
+
+    Raises ValueError for anything else. The regex rejects forms strptime would
+    accept, such as unpadded "2026-1-5" or non-ASCII digits.
+    """
+    if not value:
+        return None
+    if not ISO_DATE_RE.fullmatch(value):
+        raise ValueError(value)
+    return datetime.strptime(value, ISO_DATE).date().isoformat()
+
+
+def parse_date_range(args):
+    """Read optional start/end (YYYY-MM-DD) from query args.
+
+    Returns (start, end, error): ISO strings or None for an open side, and an error
+    message or None. On error both dates are None.
+    """
+    try:
+        start = _parse_iso(args.get("start", "").strip())
+        end = _parse_iso(args.get("end", "").strip())
+    except ValueError:
+        return None, None, DATE_FORMAT_ERROR
+
+    # Strict ISO strings compare in date order.
+    if start and end and start > end:
+        return None, None, DATE_ORDER_ERROR
+    return start, end, None
+
+
+def _date_presets(today):
+    """Quick date ranges for the profile filter, relative to today.
+
+    No preset may be labelled "This month": that phrase is reserved for the tile.
+    """
+    ranges = [
+        ("Last 7 days", today - timedelta(days=6), today),
+        ("Last 30 days", today - timedelta(days=29), today),
+        ("This year", today.replace(month=1, day=1), today),
+    ]
+    presets = [
+        {"label": label, "start": start.isoformat(), "end": end.isoformat()}
+        for label, start, end in ranges
+    ]
+    presets.append({"label": "All time", "start": None, "end": None})
+    return presets
+
+
+def _display_date(iso):
+    """Format an ISO date string (YYYY-MM-DD) as e.g. "04 Dec 2026"."""
+    return datetime.strptime(iso, ISO_DATE).strftime(DISPLAY_DATE)
+
+
+def _range_label(start, end):
+    if start and end:
+        return f"{_display_date(start)} – {_display_date(end)}"
+    if start:
+        return f"From {_display_date(start)}"
+    if end:
+        return f"Up to {_display_date(end)}"
+    return "All time"
+
+
 # ------------------------------------------------------------------ #
 # Profile data                                                        #
 # ------------------------------------------------------------------ #
 
 # ==== BEGIN: transaction history (subagent 1) ====
-def _profile_transactions(user_id):
+def _profile_transactions(user_id, start=None, end=None):
     recent_expenses = [
         {
-            "display_date": datetime.strptime(row["date"], "%Y-%m-%d").strftime("%d %b %Y"),
+            "display_date": _display_date(row["date"]),
             "category": row["category"],
             "description": row["description"],
             "amount": row["amount"],
         }
-        for row in get_recent_expenses(user_id)
+        for row in get_recent_expenses(user_id, start=start, end=end)
     ]
     return {"recent_expenses": recent_expenses}
 # ==== END: transaction history ====
 
 
 # ==== BEGIN: summary stats (subagent 2) ====
-def _profile_summary(user_id):
-    stats = get_summary_stats(user_id)
+def _profile_summary(user_id, start=None, end=None):
+    stats = get_summary_stats(user_id, start=start, end=end)
     return {
         "total_spent": stats["total_spent"],
         "month_spent": stats["month_spent"],
@@ -100,13 +170,32 @@ def _profile_summary(user_id):
 
 
 # ==== BEGIN: category breakdown (subagent 3) ====
-def _profile_categories(user_id):
-    return {"categories": get_category_breakdown(user_id)}
+def _profile_categories(user_id, start=None, end=None):
+    return {"categories": get_category_breakdown(user_id, start=start, end=end)}
 # ==== END: category breakdown ====
 
 
-def _render_profile(user_id, status=200, **form_state):
-    """Render profile.html for user_id, or return None if the user no longer exists."""
+def _profile_filter(start=None, end=None):
+    """Template context for the date-filter card."""
+    presets = [
+        dict(p, active=(p["start"] == start and p["end"] == end))
+        for p in _date_presets(date.today())
+    ]
+    return {
+        "filter_start": start or "",
+        "filter_end": end or "",
+        "filter_active": bool(start or end),
+        "filter_error": None,
+        "range_label": _range_label(start, end),
+        "presets": presets,
+    }
+
+
+def _render_profile(user_id, status=200, start=None, end=None, **form_state):
+    """Render profile.html for user_id, or return None if the user no longer exists.
+
+    start/end (ISO strings or None) narrow the totals, breakdown and recent list.
+    """
     user = get_user_by_id(user_id)
     if user is None:
         return None
@@ -114,15 +203,16 @@ def _render_profile(user_id, status=200, **form_state):
     context = {
         "user": user,
         "initials": _initials(user["name"]),
-        "member_since": datetime.strptime(user["created_at"][:10], "%Y-%m-%d").strftime("%B %Y"),
+        "member_since": datetime.strptime(user["created_at"][:10], ISO_DATE).strftime("%B %Y"),
         "form_name": user["name"],
         "form_email": user["email"],
         "details_error": None,
         "password_error": None,
     }
-    context.update(_profile_transactions(user_id))
-    context.update(_profile_summary(user_id))
-    context.update(_profile_categories(user_id))
+    context.update(_profile_transactions(user_id, start, end))
+    context.update(_profile_summary(user_id, start, end))
+    context.update(_profile_categories(user_id, start, end))
+    context.update(_profile_filter(start, end))
     context.update(form_state)
     return render_template("profile.html", **context), status
 
@@ -217,7 +307,19 @@ def logout():
 @app.route("/profile")
 @login_required
 def profile():
-    page = _render_profile(session["user_id"])
+    start, end, error = parse_date_range(request.args)
+    status, overrides = 200, {}
+    if error:
+        # start/end are None here, so the figures render unfiltered. These
+        # overrides replace _profile_filter's defaults so the form shows the
+        # error and keeps (a capped copy of) what the user typed.
+        status = 400
+        overrides = {
+            "filter_error": error,
+            "filter_start": request.args.get("start", "")[:MAX_ECHO_LEN],
+            "filter_end": request.args.get("end", "")[:MAX_ECHO_LEN],
+        }
+    page = _render_profile(session["user_id"], status, start=start, end=end, **overrides)
     if page is None:
         session.clear()
         return redirect(url_for("login"))
