@@ -41,6 +41,46 @@
                 </div>
                 {% endfor %}
 
+                <div class="pf-card pf-filter">
+                    <div class="pf-filter-header">
+                        <h2 class="pf-card-title"><i data-lucide="funnel" aria-hidden="true"></i>Filter by date</h2>
+                        <span class="pf-range-label">{{ range_label }}</span>
+                    </div>
+
+                    <nav class="pf-chips" aria-label="Date presets">
+                        {# url_for drops None values, so "All time" links to plain /profile #}
+                        {% for p in presets %}
+                        <a href="{{ url_for('profile', start=p.start, end=p.end) }}"
+                           class="pf-chip{% if p.active %} pf-chip--active{% endif %}"
+                           {% if p.active %}aria-current="true"{% endif %}>{{ p.label }}</a>
+                        {% endfor %}
+                    </nav>
+
+                    <form method="GET" action="{{ url_for('profile') }}" class="pf-filter-form">
+                        {% if filter_error %}
+                        <div class="auth-error">{{ filter_error }}</div>
+                        {% endif %}
+                        <div class="pf-filter-fields">
+                            <div class="form-group">
+                                <label for="filter-start">From</label>
+                                <input type="date" id="filter-start" name="start" class="form-input"
+                                       value="{{ filter_start }}">
+                            </div>
+                            <div class="form-group">
+                                <label for="filter-end">To</label>
+                                <input type="date" id="filter-end" name="end" class="form-input"
+                                       value="{{ filter_end }}">
+                            </div>
+                        </div>
+                        <div class="pf-filter-actions">
+                            {% if filter_active or filter_error %}
+                            <a href="{{ url_for('profile') }}" class="btn-ghost">Clear</a>
+                            {% endif %}
+                            <button type="submit" class="btn-primary">Apply</button>
+                        </div>
+                    </form>
+                </div>
+
                 <div class="pf-stats">
                     <div class="pf-stat pf-stat--feature">
                         <span class="pf-stat-label"><i data-lucide="calendar" aria-hidden="true"></i>This month</span>
@@ -107,6 +147,13 @@
                                 {% endfor %}
                             </tbody>
                         </table>
+                    </div>
+                    {% elif filter_active %}
+                    <div class="pf-empty">
+                        <i data-lucide="calendar-x" aria-hidden="true"></i>
+                        <p class="pf-empty-title">No expenses in this period.</p>
+                        <p class="pf-empty-text">Try a wider range or clear the filter.</p>
+                        <a href="{{ url_for('profile') }}" class="btn-ghost">Clear filter</a>
                     </div>
                     {% else %}
                     <div class="pf-empty">
