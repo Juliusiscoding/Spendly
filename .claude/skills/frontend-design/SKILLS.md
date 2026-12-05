@@ -123,8 +123,7 @@ Don't pepper the user with clarifying questions for things you can reasonably de
 
 ## A worked example of the right vibe
 
-**Request:** "Design the add expense form"
-
+**Request:** "Design the add expense for
 **UI plan:**
 - Modal dialog (not a full page) - users add expenses inline from the dashboard
 - Fields: amount (large, prominent), category (pill selector), date (defaults to today), note (optional)

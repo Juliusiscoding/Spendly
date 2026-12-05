@@ -162,3 +162,20 @@ def update_password(user_id, password_hash):
     finally:
         conn.close()
 # ==== END: account ====
+
+
+# ==== BEGIN: expenses (Step 7) ====
+def add_expense(user_id, amount, category, expense_date, description):
+    """Insert an expense for the user and return its id. Empty description is NULL."""
+    conn = db.get_db()
+    try:
+        cur = conn.execute(
+            "INSERT INTO expenses (user_id, amount, category, date, description) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (user_id, amount, category, expense_date, description or None),
+        )
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+# ==== END: expenses ====

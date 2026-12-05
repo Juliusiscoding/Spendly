@@ -1,67 +1,131 @@
 ---
-description: Write a feature spec for the next Spendly step
-argument-hint: <step-number> <feature-name>  (e.g. 03 login-and-logout)
-allowed-tools: Read, Glob, Grep, Write, Bash(git status:*), Bash(git log:*), Bash(ls:*)
+description: Create a spec file and feature branch for the next Spendly step
+argument-hint: "Step number and feature name e.g. 2 registration"
+allowed-tools: Read, Write, Glob, Bash(git:*)
 ---
 
-Write a spec for: $ARGUMENTS
+You are a senior developer spinning up a new feature for the
+Spendly expense tracker. Always follow the rules in CLAUDE.md.
 
-The first word of the arguments is the step number (two digits, e.g. `03`) and the
-rest is the feature name in kebab-case. Save the spec to
-`.claude/specs/<step-number>-<feature-name>.md`. If that file already exists and is
-not empty, stop and ask before overwriting it.
+User input: $ARGUMENTS
 
-## 1. Gather context (read before writing)
+## Step 1 — Check working directory is clean
+Run `git status` and check for uncommitted, unstaged, or
+untracked files. If any exist, stop immediately and tell
+the user to commit or stash changes before proceeding.
+DO NOT CONTINUE until the working directory is clean.
 
-- `CLAUDE.md` for the project conventions.
-- Every existing spec in `.claude/specs/`, especially the most recent one. Match its
-  layout and level of detail, and don't repeat work an earlier spec already covers.
-- `app.py`: what is implemented and which placeholder routes mention this step
-  (strings like `"... coming in Step N"`).
-- `database/db.py` for the schema and the `get_db()`, `init_db()` and `seed_db()`
-  helpers.
-- The templates, CSS and JS the feature will touch, plus `templates/base.html`.
-- `tests/conftest.py` and the existing tests, so the spec's test plan uses the
-  existing fixtures.
+## Step 2 — Parse the arguments
+From $ARGUMENTS extract:
 
-Don't change any code. This command only writes the spec.
+1. `step_number` — zero-padded to 2 digits: 2 → 02, 11 → 11
 
-## 2. Write the spec
+2. `feature_title` — human readable title in Title Case
+   - Example: "Registration" or "Login and Logout"
 
-Use these sections, in this order:
+3. `feature_slug` — git and file safe slug
+   - Lowercase, kebab-case
+   - Only a-z, 0-9 and -
+   - Maximum 40 characters
+   - Example: registration, login-logout
 
-1. `# Spec <NN> — <Feature title>`
-2. `## Goal`: two or three sentences on what the user can do afterwards.
-3. `## Scope`: an "In scope" bullet and an "Out of scope" bullet. Name the later steps
-   that handle out-of-scope items where you know them.
-4. `## Files touched`: each file and what changes in it. Say explicitly whether the
-   schema changes.
-5. `## Behaviour`: one subsection per route (`### GET /path`, `### POST /path`) or
-   per UI piece. Give numbered steps. Put validation rules in a table with the check,
-   the exact error message and the HTTP status. Say where each success path redirects.
-6. `## Implementation notes`: imports, helpers to add or reuse, parameterized SQL,
-   `try/finally` around connections, and any trap in the existing code (for example,
-   seed data that doesn't satisfy a new rule).
-7. `## Acceptance criteria`: a `- [ ]` checklist that can be tested. Always end with
-   "All existing tests in `tests/` still pass."
-8. `## Tests (tests/test_<feature>.py, pytest + pytest-flask)`: the cases to cover,
-   using the fixtures in `conftest.py`.
+4. `branch_name` — format: `feature/<feature_slug>`
+   - Example: `feature/registration`
 
-## 3. Rules for the content
+If you cannot infer these from $ARGUMENTS, ask the user
+to clarify before proceeding.
 
-- Follow the stub comments and step numbering already in the code. Don't invent a
-  different structure.
-- Use exact error messages, status codes, route names and `url_for` endpoint names
-  that match `app.py`.
-- Security defaults: hash passwords with werkzeug, use `?` placeholders in SQL, never
-  echo a password back into a template, and don't reveal whether an account exists.
-- UI changes reuse the CSS variables in `static/css/style.css`. Page-specific styles
-  go in their own CSS file loaded through the `head` block.
-- Money is shown in Indian rupees (₹).
-- Make the decisions yourself. Don't leave open questions in the spec unless a choice
-  really needs the user.
+## Step 3 — Check branch name is not taken
+Run `git branch` to list existing branches.
+If `branch_name` is already taken, append a number:
+`feature/registration-01`, `feature/registration-02` etc.
 
-## 4. Report back
+## Step 4 — Switch to main and pull latest
+Run:
+```
+git checkout main
+git pull origin main
+```
 
-Give the spec's path and a short summary of the main decisions: anything you chose
-that the existing code didn't already dictate, and what you left out of scope.
+## Step 5 — Create and switch to the feature branch
+Run:
+```
+git checkout -b <branch_name>
+```
+
+## Step 6 — Research the codebase
+Read these files before writing the spec:
+- `CLAUDE.md` — roadmap, conventions, schema
+- `app.py` — existing routes and structure
+- `database/db.py` — existing schema and functions
+- All files in `.claude/specs/` — avoid duplicating existing specs
+
+Check `CLAUDE.md` to confirm the requested step is not already
+marked complete. If it is, warn the user and stop.
+
+## Step 7 — Write the spec
+Generate a spec document with this exact structure:
+
+---
+# Spec: <feature_title>
+
+## Overview
+One paragraph describing what this feature does and why
+it exists at this stage of the Spendly roadmap.
+
+## Depends on
+Which previous steps this feature requires to be complete.
+
+## Routes
+Every new route needed:
+- `METHOD /path` — description — access level (public/logged-in)
+
+If no new routes: state "No new routes".
+
+## Database changes
+Any new tables, columns, or constraints needed.
+Always verify against `database/db.py` before writing this.
+If none: state "No database changes".
+
+## Templates
+- **Create:** list new templates with their path
+- **Modify:** list existing templates and what changes
+
+## Files to change
+Every file that will be modified.
+
+## Files to create
+Every new file that will be created.
+
+## New dependencies
+Any new pip packages. If none: state "No new dependencies".
+
+## Rules for implementation
+Specific constraints Claude must follow. Always include:
+- No SQLAlchemy or ORMs
+- Parameterised queries only
+- Passwords hashed with werkzeug
+- Use CSS variables — never hardcode hex values
+- All templates extend `base.html`
+
+## Definition of done
+A specific testable checklist. Each item must be
+something that can be verified by running the app.
+---
+
+## Step 8 — Save the spec
+Save to: `.claude/specs/<step_number>-<feature_slug>.md`
+
+## Step 9 — Report to the user
+Print a short summary in this exact format:
+```
+Branch:    <branch_name>
+Spec file: .claude/specs/<step_number>-<feature_slug>.md
+Title:     <feature_title>
+```
+
+Then tell the user:
+"Review the spec at `.claude/specs/<step_number>-<feature_slug>.md`
+then enter Plan Mode with Shift+Tab twice to begin implementation."
+
+Do not print the full spec in chat unless explicitly asked.

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+
+{% block title %}Add expense · Spendly{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/expense.css') }}">
+{% endblock %}
+
+{% block content %}
+<section class="ex-section">
+    <div class="ex-inner">
+
+        <header class="ex-page-header">
+            <span class="ex-eyebrow">New expense</span>
+            <h1 class="ex-title">Add an expense</h1>
+        </header>
+
+        <div class="ex-card">
+            <form method="POST" action="{{ url_for('add_expense') }}">
+                {% if error %}
+                <div class="auth-error">{{ error }}</div>
+                {% endif %}
+
+                <div class="form-group">
+                    <label for="amount">Amount</label>
+                    <div class="ex-amount">
+                        <span class="ex-currency" aria-hidden="true">₹</span>
+                        <input type="number" id="amount" name="amount" class="form-input"
+                               step="0.01" min="0.01" placeholder="0.00"
+                               value="{{ amount }}" required>
+                    </div>
+                </div>
+
+                <div class="ex-row">
+                    <div class="form-group">
+                        <label for="category">Category</label>
+                        <select id="category" name="category" class="form-input" required>
+                            <option value="" disabled{% if category not in categories %} selected{% endif %}>Choose a category</option>
+                            {% for c in categories %}
+                            <option value="{{ c }}"{% if c == category %} selected{% endif %}>{{ c }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="date">Date</label>
+                        <input type="date" id="date" name="date" class="form-input"
+                               value="{{ expense_date }}" required>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="description">Description <span class="ex-optional">(optional)</span></label>
+                    <input type="text" id="description" name="description" class="form-input"
+                           maxlength="{{ max_description_len }}" placeholder="e.g. Lunch with the team"
+                           value="{{ description }}">
+                </div>
+
+                <div class="ex-actions">
+                    <a href="{{ url_for('profile') }}" class="btn-ghost">Cancel</a>
+                    <button type="submit" class="btn-primary">Add expense</button>
+                </div>
+            </form>
+        </div>
+
+    </div>
+</section>
+{% endblock %}
