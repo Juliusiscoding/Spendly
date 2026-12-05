@@ -16,8 +16,9 @@ A virtualenv lives at `.venv/` (Windows layout: `.venv/Scripts/`).
 # Install dependencies
 .venv/Scripts/python -m pip install -r requirements.txt
 
-# Run the dev server (debug mode, http://localhost:5001)
+# Run the dev server (http://localhost:5001); debug mode and auto-reload only with FLASK_DEBUG=1
 .venv/Scripts/python app.py
+FLASK_DEBUG=1 .venv/Scripts/python app.py
 
 # Tests (pytest + pytest-flask are installed; no tests/ directory exists yet)
 .venv/Scripts/python -m pytest
@@ -28,7 +29,7 @@ There is no linter or build step configured.
 
 ## Architecture
 
-- **`app.py`** — the entire Flask app: a single module-level `app` object with all routes. No blueprints or app factory. Routes are split into implemented pages (`/`, `/register`, `/login`, `/terms`, `/privacy`) and student placeholder routes (`/logout`, `/profile`, `/expenses/add`, `/expenses/<id>/edit`, `/expenses/<id>/delete`).
+- **`app.py`** — the entire Flask app: a single module-level `app` object with all routes. No blueprints or app factory. Implemented: `/`, `/register`, `/login`, `/logout`, `/profile` (plus `/profile/details` and `/profile/password`), `/analytics`, `/expenses/add`, `/terms`, `/privacy`. Still student placeholders: `/expenses/<id>/edit` (Step 8) and `/expenses/<id>/delete` (Step 9).
 - **`database/db.py`** — to be written in Step 1. Expected API: `get_db()` (SQLite connection with `row_factory` and foreign keys enabled), `init_db()` (`CREATE TABLE IF NOT EXISTS` for all tables), `seed_db()` (sample dev data). The SQLite file `expense_tracker.db` is gitignored.
 - **Templates** — every page extends `templates/base.html`, which provides the navbar, footer, Google Fonts, `style.css`, and `main.js`. Blocks: `title`, `head` (page-specific CSS), `content`, `scripts` (page-specific JS). Always link with `url_for(...)`, matching the endpoint function names in `app.py`.
 - **Auth templates** — `login.html` and `register.html` already contain `method="POST"` forms (fields `email`, `password`, etc.) and render an `{{ error }}` variable, but the corresponding routes currently only handle GET. Wiring them up means adding POST handling and passing `error` to `render_template`.
@@ -49,6 +50,6 @@ There is no linter or build step configured.
 | `GET /login` | Implemented — renders `login.html` |
 | `GET /logout` | Stub — Step 3 |
 | `GET /profile` | Stub — Step 4 |
-| `GET /expenses/add` | Stub — Step 7 |
+| `GET/POST /expenses/add` | Implemented — Step 7, renders `add_expense.html` |
 | `GET /expenses/<id>/edit` | Stub — Step 8 |
 | `GET /expenses/<id>/delete` | Stub — Step 9 |

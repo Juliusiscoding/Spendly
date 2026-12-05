@@ -2,13 +2,15 @@ import os
 import re
 import sqlite3
 from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 
 from flask import Flask, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database.db import get_db, init_db, seed_db
+from database.db import CATEGORIES, get_db, init_db, seed_db
 from database.queries import (
+    add_expense as insert_expense,
     email_in_use,
     get_category_breakdown,
     get_password_hash,
@@ -21,6 +23,9 @@ from database.queries import (
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-only-change-me")
+# Lax stops other sites from sending the session cookie with cross-site POSTs.
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024  # forms here are tiny
 
 init_db()
 seed_db()
@@ -410,13 +415,99 @@ def privacy():
 
 
 # ------------------------------------------------------------------ #
-# Placeholder routes — students will implement these                  #
+# Expenses                                                            #
 # ------------------------------------------------------------------ #
 
-@app.route("/expenses/add")
-def add_expense():
-    return "Add expense — coming in Step 7"
+MAX_AMOUNT = Decimal("100000000")
+MAX_AMOUNT_LEN = 20  # longer input can't be a valid amount; skip parsing it
+MAX_DESCRIPTION_LEN = 200
+# Plain decimal only: no sign, exponent ("1e2"), "nan" or "inf".
+AMOUNT_RE = re.compile(r"[0-9]+(\.[0-9]+)?|\.[0-9]+")
 
+EXPENSE_REQUIRED_ERROR = "Amount, category and date are required."
+EXPENSE_AMOUNT_ERROR = "Amount must be a number greater than 0."
+EXPENSE_AMOUNT_RANGE_ERROR = (
+    f"Enter an amount up to {format_inr(MAX_AMOUNT).removesuffix('.00')} "
+    "with at most 2 decimals."
+)
+EXPENSE_CATEGORY_ERROR = "Please choose a valid category."
+EXPENSE_DATE_ERROR = "Please enter the date as YYYY-MM-DD."
+EXPENSE_DESCRIPTION_ERROR = (
+    f"Description must be {MAX_DESCRIPTION_LEN} characters or fewer."
+)
+
+
+def _parse_amount(raw):
+    """Parse a rupee amount string to a Decimal, or raise ValueError(message)."""
+    if len(raw) > MAX_AMOUNT_LEN or not AMOUNT_RE.fullmatch(raw):
+        raise ValueError(EXPENSE_AMOUNT_ERROR)
+    amount = Decimal(raw)
+    if amount <= 0:
+        raise ValueError(EXPENSE_AMOUNT_ERROR)
+    if amount.as_tuple().exponent < -2 or amount > MAX_AMOUNT:
+        raise ValueError(EXPENSE_AMOUNT_RANGE_ERROR)
+    return amount
+
+
+def _validate_expense(form):
+    """Return (amount, category, iso_date, description) or raise ValueError(message)."""
+    if not form["amount"] or not form["category"] or not form["expense_date"]:
+        raise ValueError(EXPENSE_REQUIRED_ERROR)
+    amount = _parse_amount(form["amount"])
+    if form["category"] not in CATEGORIES:
+        raise ValueError(EXPENSE_CATEGORY_ERROR)
+    try:
+        iso_date = _parse_iso(form["expense_date"])
+    except ValueError:
+        raise ValueError(EXPENSE_DATE_ERROR) from None
+    if len(form["description"]) > MAX_DESCRIPTION_LEN:
+        raise ValueError(EXPENSE_DESCRIPTION_ERROR)
+    return float(amount), form["category"], iso_date, form["description"]
+
+
+def _render_expense_form(status=200, error=None, **values):
+    context = {
+        "categories": CATEGORIES,
+        "max_description_len": MAX_DESCRIPTION_LEN,
+        "error": error,
+        "amount": "",
+        "category": "",
+        "expense_date": date.today().isoformat(),
+        "description": "",
+    }
+    context.update(values)
+    return render_template("add_expense.html", **context), status
+
+
+@app.route("/expenses/add", methods=["GET", "POST"])
+@login_required
+def add_expense():
+    user_id = session["user_id"]
+    if get_user_by_id(user_id) is None:
+        return _signed_out_redirect()
+
+    if request.method == "GET":
+        return _render_expense_form()
+
+    form = {
+        "amount": request.form.get("amount", "").strip(),
+        "category": request.form.get("category", "").strip(),
+        "expense_date": request.form.get("date", "").strip(),
+        "description": request.form.get("description", "").strip(),
+    }
+    try:
+        amount, category, iso_date, description = _validate_expense(form)
+    except ValueError as exc:
+        return _render_expense_form(400, error=str(exc), **form)
+
+    insert_expense(user_id, amount, category, iso_date, description)
+    flash("Expense added.", "success")
+    return redirect(url_for("profile"))
+
+
+# ------------------------------------------------------------------ #
+# Placeholder routes — students will implement these                  #
+# ------------------------------------------------------------------ #
 
 @app.route("/expenses/<int:id>/edit")
 def edit_expense(id):
@@ -429,4 +520,4 @@ def delete_expense(id):
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5001)
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1", port=5001)
